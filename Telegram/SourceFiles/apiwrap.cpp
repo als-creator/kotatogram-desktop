@@ -4043,6 +4043,9 @@ void ApiWrap::forwardMessages(
 				} else {
 					_session->api().sendMessageFail(error, peer);
 				}
+				if (shared && !--shared->requestsLeft) {
+					shared->callback();
+				}
 			});
 
 		ids.resize(0);
@@ -4363,6 +4366,9 @@ void ApiWrap::forwardMessagesUnquoted(
 					part.randomId,
 					part.localId);
 			}
+			if (shared && !--shared->requestsLeft) {
+				shared->callback();
+			}
 		};
 		const auto fileReference = [](const Part &part) {
 			return part.photo
@@ -4480,10 +4486,19 @@ void ApiWrap::forwardMessagesUnquoted(
 		message.action.options.mediaSpoiler = media->hasSpoiler();
 		message.action.options.invertCaption = item->invertMedia();
 
-		auto doneCallback = [=] () {
-			if (shared && !--shared->requestsLeft) {
-				shared->callback();
+		const auto doneOnce = [
+			guard = std::make_shared<bool>(false),
+			doneCallback = [=] {
+				if (shared && !--shared->requestsLeft) {
+					shared->callback();
+				}
 			}
+		]() mutable {
+			if (*guard) {
+				return;
+			}
+			*guard = true;
+			doneCallback();
 		};
 
 		if (media->poll()) {
@@ -4491,20 +4506,20 @@ void ApiWrap::forwardMessagesUnquoted(
 			_polls->create(poll,
 				caption,
 				message.action,
-				std::move(doneCallback),
-				[](bool) {});
+				doneOnce,
+				[=](bool) { doneOnce(); });
 		} else if (const auto todolist = media->todolist()) {
 			_todoLists->create(
 				*todolist,
 				message.action,
-				std::move(doneCallback),
-				nullptr);
+				doneOnce,
+				[=](QString) { doneOnce(); });
 		} else if (const auto point = media->geoPoint()) {
 			Api::SendLocation(
 				message.action,
 				point->lat(),
 				point->lon(),
-				std::move(doneCallback),
+				doneOnce,
 				true);
 		} else if (media->sharedContact()) {
 			const auto contact = media->sharedContact();
@@ -4513,24 +4528,20 @@ void ApiWrap::forwardMessagesUnquoted(
 				contact->firstName,
 				contact->lastName,
 				message.action,
-				[=](bool success) {
-					if (success) {
-						doneCallback();
-					}
-				});
+				[=](bool) { doneOnce(); });
 		} else if (media->photo()) {
 			Api::SendExistingPhoto(
 				std::move(message),
 				media->photo(),
 				std::nullopt,
-				std::move(doneCallback),
+				doneOnce,
 				true); // forwarding
 		} else if (media->document()) {
 			Api::SendExistingDocument(
 				std::move(message),
 				media->document(),
 				std::nullopt,
-				std::move(doneCallback),
+				doneOnce,
 				true); // forwarding
 		} else {
 			Unexpected("Media type in ApiWrap::forwardMessages.");
@@ -5289,12 +5300,18 @@ void ApiWrap::sendRichMessage(
 						} else {
 							recoverRichFailure(error.type());
 							finishCloudDraft(response);
+							if (doneCallback) {
+								doneCallback();
+							}
 						}
 					});
 					return;
 				}
 				recoverRichFailure(error.type());
 				finishCloudDraft(response);
+				if (doneCallback) {
+					doneCallback();
+				}
 			});
 	};
 	performRequest(performRequest, richMessage, false);
@@ -5565,6 +5582,9 @@ void ApiWrap::sendMessage(
 					draftTopicRootId,
 					draftMonoforumPeerId,
 					Api::UnixtimeFromMsgId(response.outerMsgId));
+			}
+			if (doneCallback) {
+				doneCallback(MTPUpdates(), response.requestId);
 			}
 		};
 		const auto mtpShortcut = Data::ShortcutIdToMTP(

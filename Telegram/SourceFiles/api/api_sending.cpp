@@ -352,6 +352,9 @@ void SendExistingMedia(
 				MTP_long(starsPaid),
 				SuggestToMTP(action.options.suggest)
 			), [=](const MTPUpdates &result, const MTP::Response &response) {
+			if (doneCallback) {
+				doneCallback();
+			}
 		}, [=](const MTP::Error &error, const MTP::Response &response) {
 			if (error.code() == 400
 				&& error.type().startsWith(u"FILE_REFERENCE_"_q)) {
@@ -361,10 +364,16 @@ void SendExistingMedia(
 						repeatRequest(repeatRequest);
 					} else {
 						api->sendMessageFail(error, peer, randomId, newId);
+						if (doneCallback) {
+							doneCallback();
+						}
 					}
 				});
 			} else {
 				api->sendMessageFail(error, peer, randomId, newId);
+				if (doneCallback) {
+					doneCallback();
+				}
 			}
 		});
 	};
@@ -1008,6 +1017,9 @@ bool SendDice(
 		}
 	}, [=](const MTP::Error &error, const MTP::Response &response) {
 		api->sendMessageFail(error, peer, randomId, newId);
+		if (doneCallback) {
+			doneCallback(MTPUpdates(), response.requestId);
+		}
 	});
 	if (!forwarding) {
 		api->finishForwarding(action);
