@@ -671,6 +671,10 @@ bool SkipTaskbarSupported() {
 }
 
 QString ExecutablePathForShortcuts() {
+	const auto appimage = qEnvironmentVariable("APPIMAGE");
+	if (!appimage.isEmpty()) {
+		return appimage;
+	}
 	if (Core::UpdaterDisabled()) {
 		const auto &arguments = Core::Launcher::Instance().arguments();
 		if (!arguments.isEmpty()) {
